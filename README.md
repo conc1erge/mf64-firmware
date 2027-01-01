@@ -44,7 +44,8 @@ The result is a readable, modifiable C codebase that serves both as living docum
 | **Rebuilt** (`midifighter64.hex`) | `avr-gcc` 16.1.0 (`-Os`) | 21,094 B | 59,348 B | 2,094 B |
 
 ## SysEx Reference
-### Host Mode
+### Native Mode 
+Or otherwise internally known as Host Mode.
 This is pretty interesting, as it functions similarly to the Programmer Mode on the Novation Launchpad Pro MK1 or Launchpad MK2.
 Compared to Novation's Programmer Mode:
 - the layout isn't stuck to the XY layout, it's defined whatever's set on the Utility whether it's Drum Rack or "Keyboard" mode (it's XY layout xd)
