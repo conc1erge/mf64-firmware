@@ -1,12 +1,13 @@
-# Midi Fighter 64 | a Firmware Reconstruction of the 2026 MF64 firmware (`mf64-firmware`)
+# Midi Fighter 64 -- a Firmware Reconstruction of the 2026 MF64 firmware (`mf64-firmware`)
 
 A clean, buildable C reconstruction of the **September 17, 2026 Midi Fighter 64 firmware** (`64_0006000120260917.hex`), rebuilt on top of the open-source 2017 MF64 codebase and LUFA-151115.
 
 ---
 
-> [!NOTE]
+> [!CAUTION]
 > **AI Disclosure:** This project was 100% AI-assisted (disassembly, reverse engineering, and C reconstruction) using **Gemini** through **Antigravity**. Except this README. I'm someone who'd want to use AI sparingly and would want to use it as a supplemental tool, not as *the* option.
-> 
+
+> [!NOTE]
 > **Notice to DJ TechTools:** If you would like me to make this repository private, please reach out to me on Discord (`@conc1erge`), via PM on the DJ TechTools forum (`conc1erge`), or through any other means necessary to get in touch! I'm happy to talk and take it down promptly.
 
 ---
