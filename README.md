@@ -30,7 +30,7 @@ The result is a readable, modifiable C codebase that serves both as living docum
 |---|---|---|
 | **USB Identity** | `iSerial = NO_DESCRIPTOR`, `"www.djtechtools.com®"` | `iSerial = USE_INTERNAL_SERIAL (0xDC)`, `"DJ TechTools"` |
 | **EEPROM Layout** | Version `1` (tags `0..23`) | Version `2` + tags `24..27` (180° flip, idle anim, note offset, 8×8 layout) |
-| **SysEx Commands** | `0x01`–`0x04` (full-table push) | Partial-push `0x80` sentinel + `0x05` Get Silicon Serial + `0x06` Host Direct-RGB Mode |
+| **SysEx Commands** | `0x01`–`0x04` (full-table push) | Partial-push `0x80` sentinel + `0x05` Get Silicon Serial + `0x06` Native Mode |
 | **LED Driver & Power** | 4 sequential strands, single `cli/sei`, 20-color snap | 4 sequential strands with per-strand `sei/nop/cli` + dynamic Q8 power scaling (`<= 4608`) & pixel clamp (`R+G+B <= 72`) |
 | **Idle Animations** | Bouncing balls only | 3 modes: Diagonal Rainbow Wave (`0`), Bouncing Balls (`1`), Fixed-Point Radial Pulse (`2+`, uses `sintable()`) |
 | **Memory** | Color palettes in SRAM `.data` | `ableton_midi_feedback_colors` + `default_color` moved to `PROGMEM` (**-444 B SRAM**) |
@@ -60,13 +60,13 @@ While in Host Mode, the following are disabled:
 But the only thing that isn't affected is the **Device Orientation** (180° flip) toggle, which is also new for the 64, originally exclusive to the now discontinued MF3D.
 
 ```text
-# Enable / Disable Host Direct-RGB Mode (Cmd 0x06, Subcmd 0x00)
+# Enable / Disable Native Mode (Cmd 0x06, Subcmd 0x00)
 TX: F0 00 01 79 06 00 01 F7   # Enable (00 = disable)
 
-# Set Direct 7-bit RGB LED in Host Mode (Cmd 0x06, Subcmd 0x01)
+# Set Direct 7-bit RGB LED in Native Mode (Cmd 0x06, Subcmd 0x01)
 TX: F0 00 01 79 06 01 01 <grid_idx 0..63> <R 0..127> <G 0..127> <B 0..127> F7
 
-# Set Palette LED in Host Mode via MIDI CC (Ch = G_EE_MIDI_CHANNEL)
+# Set Palette LED in Native Mode via MIDI CC (Ch = G_EE_MIDI_CHANNEL)
 CC 64..127  Value 0..127  -> Ableton palette color on row-major pad (CC - 64)
 ```
 
