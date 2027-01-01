@@ -70,7 +70,7 @@ CC 64..127  Value 0..127  -> Ableton palette color on row-major pad (CC - 64)
 ```
 
 ### Raw Silicon
-No idea what this is used for, debugging sure but outside of that... 🤔
+Debugging, but also serves as a unique device ID for cases when more than 1 MF64 is connected.
 ```text
 # Get 8-byte ATmega32U4 silicon serial (Cmd 0x05)
 TX: F0 00 01 79 05 00 F7
