@@ -1,72 +1,36 @@
-// Describe the Midifighter device to the host USB system.
-//
- /* DJTT - MIDI Fighter 64 - Embedded Software License
- * Copyright (c) 2016: DJ Tech Tools
- * Permission is hereby granted, free of charge, to any person owning or possessing 
- * a DJ Tech-Tools MIDI Fighter 64 Hardware Device to view and modify this source 
- * code for personal use. Person may not publish, distribute, sublicense, or sell 
- * the source code (modified or un-modified). Person may not use this source code 
- * or any diminutive works for commercial purposes. The permission to use this source 
- * code is also subject to the following conditions:
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, 
- * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,  FITNESS FOR A 
- * PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT 
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION 
- * OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE 
- * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-	*/
+// USB Descriptors for Midifighter 64 (2026 firmware reconstruction)
+// Differences vs 2017 source:
+//   1. DeviceDescriptor.SerialNumStrIndex: NO_DESCRIPTOR (0x00) -> USE_INTERNAL_SERIAL (0xDC)
+//      so LUFA serves the unique ATmega32U4 signature-row serial number automatically.
+//   2. ManufacturerString: L"www.djtechtools.com®" -> L"DJ TechTools".
+//      Note: The 2026 binary retains .Size = USB_STRING_LEN(19) (40 B) from the 2017 string
+//      even though "DJ TechTools" is 12 chars (26 B). Set MATCH_2026_MFR_LEN_QUIRK to 1
+//      to reproduce that exact byte, or 0 (default) for USB-spec-compliant 26 B length.
 
 #include "usb_descriptors.h"
-#include "constants.h" // for LUFA 2015
-// Device descriptor structure. This descriptor, located in FLASH memory,
-// describes the overall device characteristics, including the supported USB
-// version, control endpoint size and the number of device
-// configurations. The descriptor is read out by the USB host when the
-// enumeration process begins.
-//
-// The Vendor ID and Product ID are how the host knows which divers to
-// assign to this device. VID and PID pairs must be registered with the
-// USB-IF (www.usb.org) if you want to be able to submit your device for
-// testing so it can be labeled as "USB Certified". These particular values
-// belong to Atmel, and are kindly donated to products like ours that use
-// Atmel parts. For more on this see this FAQ:
-//
-//    http://support.atmel.no/bin/customer?=&action=viewKbEntry&id=220
-//
+#include "constants.h"
+
+#ifndef MATCH_2026_MFR_LEN_QUIRK
+#define MATCH_2026_MFR_LEN_QUIRK 0
+#endif
 
 const USB_Descriptor_Device_t PROGMEM DeviceDescriptor =
 {
     .Header                 = { .Size = sizeof(USB_Descriptor_Device_t),
                                 .Type = DTYPE_Device },
-	#if USE_LUFA_2015 > 0
-    .USBSpecification       = VERSION_BCD(1,1,0),
-    #else
-    .USBSpecification       = VERSION_BCD(01.10),
-    #endif
+    .USBSpecification       = VERSION_BCD(1, 1, 0),
     .Class                  = 0x00,
     .SubClass               = 0x00,
     .Protocol               = 0x00,
     .Endpoint0Size          = FIXED_CONTROL_ENDPOINT_SIZE,
-    .VendorID               = 0x2580,  // DJ Techtools VID
-	.ProductID		        = 0x0008,  // 0x0001 MF Classic, 0x0002 MF Pro BM, 0x0003 MF Pro CM, 0x0004 MF Pro SN, 0x0005 MF 3D, 0x0007 Twister, 0x0008 64
-	#if USE_LUFA_2015 > 0
-    .ReleaseNumber          = VERSION_BCD(0,0,2),
-    #else
-    .ReleaseNumber          = VERSION_BCD(00.02),
-    #endif
+    .VendorID               = 0x2580,  // DJ TechTools VID
+    .ProductID              = 0x0008,  // Midi Fighter 64 PID
+    .ReleaseNumber          = VERSION_BCD(0, 0, 2),
     .ManufacturerStrIndex   = 0x01,
     .ProductStrIndex        = 0x02,
-    .SerialNumStrIndex      = NO_DESCRIPTOR,
+    .SerialNumStrIndex      = USE_INTERNAL_SERIAL, // 0xDC (changed from NO_DESCRIPTOR in 2026)
     .NumberOfConfigurations = FIXED_NUM_CONFIGURATIONS
 };
-
-// Configuration descriptor structure. This descriptor, located in FLASH
-// memory, describes the usage of the device in one of its supported
-// configurations, including information about any device interfaces and
-// endpoints. The descriptor is read out by the USB host during the
-// enumeration process when selecting a configuration so that the host may
-// correctly communicate with the USB device.
-//
 
 const USB_Descriptor_Configuration_t PROGMEM ConfigurationDescriptor = {
     .Config = {
@@ -96,14 +60,10 @@ const USB_Descriptor_Configuration_t PROGMEM ConfigurationDescriptor = {
         .Header                   = { .Size = sizeof(USB_Audio_Descriptor_Interface_AC_t),
                                       .Type = DTYPE_CSInterface },
         .Subtype                  = AUDIO_DSUBTYPE_CSInterface_Header,
-		#if USE_LUFA_2015 > 0
-        .ACSpecification          = VERSION_BCD(1,0,0),
-        #else
-        .ACSpecification          = VERSION_BCD(01.00),
-        #endif
+        .ACSpecification          = VERSION_BCD(1, 0, 0),
         .TotalLength              = sizeof(USB_Audio_Descriptor_Interface_AC_t),
         .InCollection             = 1,
-        .InterfaceNumber          = 1,
+        .InterfaceNumber          = 1
     },
 
     .Audio_StreamInterface = {
@@ -122,13 +82,9 @@ const USB_Descriptor_Configuration_t PROGMEM ConfigurationDescriptor = {
         .Header                   = { .Size = sizeof(USB_MIDI_Descriptor_AudioInterface_AS_t),
                                       .Type = DTYPE_CSInterface },
         .Subtype                  = AUDIO_DSUBTYPE_CSInterface_General,
-		#if USE_LUFA_2015 > 0
-        .AudioSpecification       = VERSION_BCD(1,0,0),
-        #else
-        .AudioSpecification       = VERSION_BCD(01.00),
-        #endif
+        .AudioSpecification       = VERSION_BCD(1, 0, 0),
         .TotalLength              = (sizeof(USB_Descriptor_Configuration_t) -
-                                     offsetof(USB_Descriptor_Configuration_t, Audio_StreamInterface_SPC))
+                                      offsetof(USB_Descriptor_Configuration_t, Audio_StreamInterface_SPC))
     },
 
     .MIDI_In_Jack_Emb = {
@@ -184,7 +140,7 @@ const USB_Descriptor_Configuration_t PROGMEM ConfigurationDescriptor = {
         },
         .Refresh                  = 0,
         .SyncEndpointNumber       = 0
-        },
+    },
 
     .MIDI_In_Jack_Endpoint_SPC = {
         .Header                   = { .Size = sizeof(USB_MIDI_Descriptor_Jack_Endpoint_t),
@@ -216,12 +172,6 @@ const USB_Descriptor_Configuration_t PROGMEM ConfigurationDescriptor = {
     }
 };
 
-// Language descriptor structure. This descriptor, located in FLASH memory,
-// is returned when the host requests the string descriptor with index 0
-// (the first index). It is actually an array of 16-bit integers, which
-// indicate via the language ID table available at USB.org what languages
-// the device supports for its string descriptors.
-//
 const USB_Descriptor_String_t PROGMEM LanguageString =
 {
     .Header                 = { .Size = USB_STRING_LEN(1),
@@ -229,23 +179,18 @@ const USB_Descriptor_String_t PROGMEM LanguageString =
     .UnicodeString          = {LANGUAGE_ID_ENG}
 };
 
-// Manufacturer descriptor string. This is a Unicode string containing the
-// manufacturer's details in human readable form, and is read out upon
-// request by the host when the appropriate string ID is requested, listed
-// in the Device Descriptor.
-//
 const USB_Descriptor_String_t PROGMEM ManufacturerString =
 {
-    .Header                 = { .Size = USB_STRING_LEN(19),
+#if MATCH_2026_MFR_LEN_QUIRK
+    .Header                 = { .Size = USB_STRING_LEN(19), // 0x28 (original 2026 binary quirk)
                                 .Type = DTYPE_String },
-    .UnicodeString          = L"www.djtechtools.com®"
+#else
+    .Header                 = { .Size = USB_STRING_LEN(12), // 0x1A (exact length of "DJ TechTools")
+                                .Type = DTYPE_String },
+#endif
+    .UnicodeString          = L"DJ TechTools"
 };
 
-// Product descriptor string. This is a Unicode string containing the
-// product's details in human readable form, and is read out upon request by
-// the host when the appropriate string ID is requested, listed in the
-// Device Descriptor.
-//
 const USB_Descriptor_String_t PROGMEM ProductString =
 {
     .Header                 = { .Size = USB_STRING_LEN(15),
@@ -253,24 +198,14 @@ const USB_Descriptor_String_t PROGMEM ProductString =
     .UnicodeString          = L"Midi Fighter 64"
 };
 
-/** Device Serial Numbers - We have four to allow users to user multiple MF3Ds at once
- */ 
+// Retained from 2017 (string index 3; unused by host when iSerial = USE_INTERNAL_SERIAL)
 const USB_Descriptor_String_t PROGMEM SerialString =
 {
-	.Header                 = {.Size = USB_STRING_LEN(8), 
-							   .Type = DTYPE_String},
-	.UnicodeString          = L"6666666A"
+    .Header                 = { .Size = USB_STRING_LEN(8),
+                                .Type = DTYPE_String },
+    .UnicodeString          = L"6666666A"
 };
 
-
-// This function is called by the library when in device mode, and must be
-// overridden (see library "USB Descriptors" documentation) by the
-// application code so that the address and size of a requested descriptor
-// can be given to the USB library. When the device receives a Get
-// Descriptor request on the control endpoint, this function is called so
-// that the descriptor details can be passed back and the appropriate
-// descriptor sent back to the USB host.
-//
 uint16_t CALLBACK_USB_GetDescriptor(const uint16_t wValue,
                                     const uint8_t wIndex,
                                     const void** const DescriptorAddress)
@@ -304,9 +239,9 @@ uint16_t CALLBACK_USB_GetDescriptor(const uint16_t wValue,
             Size    = pgm_read_byte(&ProductString.Header.Size);
             break;
         case 0x03:
-			Address = &SerialString;
-			Size    = pgm_read_byte(&SerialString.Header.Size);
-        break;
+            Address = &SerialString;
+            Size    = pgm_read_byte(&SerialString.Header.Size);
+            break;
         }
         break;
     }

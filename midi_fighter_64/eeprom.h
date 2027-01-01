@@ -1,30 +1,11 @@
-// EEPROM functions for DJTechTools Midifighter
-//
-//   Copyright (C) 2009-2011 Robin Green
-//
-// rgreen 2009-05-22
-
- /* DJTT - MIDI Fighter 64 - Embedded Software License
- * Copyright (c) 2016: DJ Tech Tools
- * Permission is hereby granted, free of charge, to any person owning or possessing 
- * a DJ Tech-Tools MIDI Fighter 64 Hardware Device to view and modify this source 
- * code for personal use. Person may not publish, distribute, sublicense, or sell 
- * the source code (modified or un-modified). Person may not use this source code 
- * or any diminutive works for commercial purposes. The permission to use this source 
- * code is also subject to the following conditions:
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, 
- * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,  FITNESS FOR A 
- * PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT 
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION 
- * OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE 
- * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-	*/
+// EEPROM functions for DJTechTools Midifighter 64 (2026 firmware reconstruction)
 
 #ifndef _EEPROM_H_INCLUDED
 #define _EEPROM_H_INCLUDED
 
-// Device settings
+#include <stdint.h>
 
+// Device settings (persisted in EEPROM)
 extern uint8_t G_EE_COMBOS_ENABLE;
 extern uint8_t G_EE_GRID_ROTATION;
 extern uint8_t G_EE_FOUR_BANKS_MODE;
@@ -43,14 +24,20 @@ extern uint8_t G_EE_PICK_SENSITIVITY;
 extern uint8_t G_EE_SLEEP_TIME;
 extern uint8_t G_EE_SIDE_BANK;
 
+// Added in 2026 firmware (SRAM 0x06A8, 0x06B9, 0x06AB, 0x06AE)
+extern uint8_t G_EE_ROTATE_180;
+extern uint8_t G_EE_IDLE_ANIMATION;
+extern uint8_t G_EE_NOTE_OFFSET;
+extern uint8_t G_EE_NOTE_LAYOUT;
+
+// Self-test status byte read from EE_FIRST_BOOT_CHECK (SRAM 0x06B5; 0xAB = passed)
+extern uint8_t g_self_test_passed;
 
 // EEPROM functions -----------------------------------------------
-
 void eeprom_write(uint16_t address, uint8_t data);
 uint8_t eeprom_read(uint16_t address);
 void eeprom_factory_reset(void);
 void eeprom_setup(void);
 void eeprom_save_edits(void);
-
 
 #endif // _EEPROM_H_INCLUDED

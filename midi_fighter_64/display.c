@@ -29,10 +29,10 @@
 #include "midi.h"
 #include "random.h"
 #include "display.h"
-#include "accel_gyro.h"
 #include "led.h"
 #include "eeprom.h"
 #include "config.h" // for calling Midifighter_GetIncomingUsbMidiMessages()
+#include "features_20260917.h"
 
 // Globals --------------------------------------------------------------------
 
@@ -89,9 +89,27 @@ enum DefaultColorIds {
 	COLORID_WHITE = 19
 	};
 
-// This array holds the default colors, matched to those in the utility
+// 2026 Host/Programmer mode direct-RGB LED buffer (SRAM 0x021C..0x02DB, BRG order)
+static uint8_t g_host_led_buffer[NUM_BUTTONS * 3];
 
-const uint8_t default_color[20][3] = { // This array is used to remap sysex rgb values in to a small subset of colors.
+// 2026 Idle animation state (SRAM 0x014E..0x0154)
+static uint16_t g_rainbow_wave_tick = 0;   // SRAM 0x0153..0x0154
+static uint8_t  g_prev_idle_anim    = 0;   // SRAM 0x0152
+static uint16_t g_radial_wave_phase = 0;   // SRAM 0x0150..0x0151
+static uint16_t g_radial_color_phase = 0;  // SRAM 0x014E..0x014F
+
+// unk_0d7c (0x0d7c..0x0d8c, 16 B): 180-degree grid rotation helper
+uint8_t flip_button_index(uint8_t button_id)
+{
+	if (G_EE_ROTATE_180) {
+		return (uint8_t)(63 - button_id);
+	}
+	return button_id;
+}
+
+// This array holds the default colors, matched to those in the utility
+// Moved to PROGMEM in 2026 (flash 0x035F..0x039A) to reclaim SRAM.
+const uint8_t default_color[20][3] PROGMEM = { // This array is used to remap sysex rgb values in to a small subset of colors.
 	// Listed as RGB but actual order that this is sent to the led controller is BRG
 	{0x00,0x00,0x00},   // 0: Off 
 	{48,0x00,0x00},		// Red
@@ -118,7 +136,8 @@ const uint8_t default_color[20][3] = { // This array is used to remap sysex rgb 
 };
 
 #if MIDI_FEEDBACK_MODE == MIDI_FEEDBACK_ABLETON_MODE
-const uint8_t ableton_midi_feedback_colors[128][3] = {
+// Moved to PROGMEM in 2026 (flash 0x01DF..0x035E) to reclaim 384 B of SRAM.
+const uint8_t ableton_midi_feedback_colors[128][3] PROGMEM = {
 	// - [0-49] provide 15 colors each with 4 shades. [60-127] provide 68 unique colors
 	// - for full details on these colors that are mapped to midi velocities.
 	// -- View the spreadsheet at 'repository root directory'/docs/ableton_live_color_scheme.xlsx'
@@ -261,80 +280,64 @@ const uint8_t ableton_midi_feedback_colors[128][3] = {
 #endif
 // local functions ------------------------------------------------------------
 
+// Matches 2026 unk_0d8c (0x0d8c..0x0e78): reads default_color from PROGMEM
 void load_default_colors(void) {
 	uint8_t index = 0;
-	for (uint8_t this_button=0; this_button < 64; this_button++) { // Quadrant 1: Lavender/ Green 64=NUM_BUTTONS
-		default_bank_inactive[0][index] = default_color[COLORID_OFF][0];
-		default_bank_inactive[0][index+1] = default_color[COLORID_OFF][1];
-		default_bank_inactive[0][index+2] = default_color[COLORID_OFF][2];
-		default_bank_active[0][index] = default_color[COLORID_BLUE][0];
-		default_bank_active[0][index+1] = default_color[COLORID_BLUE][1];
-		default_bank_active[0][index+2] = default_color[COLORID_BLUE][2];	
+	for (uint8_t this_button = 0; this_button < 64; this_button++) {
+		default_bank_inactive[0][index]     = pgm_read_byte(&default_color[COLORID_OFF][0]);
+		default_bank_inactive[0][index + 1] = pgm_read_byte(&default_color[COLORID_OFF][1]);
+		default_bank_inactive[0][index + 2] = pgm_read_byte(&default_color[COLORID_OFF][2]);
+		default_bank_active[0][index]       = pgm_read_byte(&default_color[COLORID_BLUE][0]);
+		default_bank_active[0][index + 1]   = pgm_read_byte(&default_color[COLORID_BLUE][1]);
+		default_bank_active[0][index + 2]   = pgm_read_byte(&default_color[COLORID_BLUE][2]);
 		index += 3;
 	}
 	index = 0;
-	for (uint8_t this_button=0; this_button < 64; this_button++) { // Quadrant 1: Lavender/ Green 64=NUM_BUTTONS
-		default_bank_inactive[1][index] = default_color[COLORID_WHITE][0];
-		default_bank_inactive[1][index+1] = default_color[COLORID_WHITE][1];
-		default_bank_inactive[1][index+2] = default_color[COLORID_WHITE][2];
-		default_bank_active[1][index] = default_color[COLORID_GREEN][0];
-		default_bank_active[1][index+1] = default_color[COLORID_GREEN][1];
-		default_bank_active[1][index+2] = default_color[COLORID_GREEN][2];
+	for (uint8_t this_button = 0; this_button < 64; this_button++) {
+		default_bank_inactive[1][index]     = pgm_read_byte(&default_color[COLORID_WHITE][0]);
+		default_bank_inactive[1][index + 1] = pgm_read_byte(&default_color[COLORID_WHITE][1]);
+		default_bank_inactive[1][index + 2] = pgm_read_byte(&default_color[COLORID_WHITE][2]);
+		default_bank_active[1][index]       = pgm_read_byte(&default_color[COLORID_GREEN][0]);
+		default_bank_active[1][index + 1]   = pgm_read_byte(&default_color[COLORID_GREEN][1]);
+		default_bank_active[1][index + 2]   = pgm_read_byte(&default_color[COLORID_GREEN][2]);
 		index += 3;
 	}
 }
 
-void info_display_active(void) //const uint8_t bank, const uint16_t key_state, uint8_t *buffer)
-				// info_display_active(g_bank_selected, g_key_state, g_display_buffer);
+// Matches 2026 unk_0e78 (0x0e78..0x0fc6): applies flip_button_index(i) for 180-deg rotation
+void info_display_active(void)
 {
-    // Overwrite active LEDs with active color state (LED Local Control by Button State: On)
     uint64_t key_bit = 1;
-    const uint8_t *active_src = default_bank_active[g_bank_selected]; // active_state_buffer;
-	const uint8_t *inactive_src = default_bank_inactive[g_bank_selected]; //inactive_state_buffer;
+    const uint8_t *active_base   = default_bank_active[g_bank_selected];
+    const uint8_t *inactive_base = default_bank_inactive[g_bank_selected];
     uint8_t *dest = g_display_buffer;
-    for (uint8_t i=0; i<NUM_BUTTONS; ++i) {  
-		#if USB_RX_METHOD >= USB_RX_PERIODICALLY
-		Midifighter_GetIncomingUsbMidiMessages();
-		#endif
-
-        if(g_key_state & key_bit) {
-			// !review: LED Colors are inverted for the MF64 Hardware (led communications) (BRG instead of RGB), this is one place we reverse their order
-			*dest++ = *(active_src+2);
-            *dest++ = *(active_src); 
-            *dest++ = *(active_src+1);
-			active_src += 3;
-			inactive_src += 3;
-        } else {
-			// !review: LED Colors are inverted for the MF64 Hardware (led communications) (BRG instead of RGB), this is one place we reverse their order
-			*dest++ = *(inactive_src+2);
-            *dest++ = *(inactive_src); 
-            *dest++ = *(inactive_src+1);			
-			active_src += 3;
-			inactive_src += 3;
-	        //dest += 3;
-        }
+    for (uint8_t i = 0; i < NUM_BUTTONS; ++i) {
+        uint8_t color_off = (uint8_t)(flip_button_index(i) * 3);
+        const uint8_t *src = (g_key_state & key_bit)
+                             ? (active_base + color_off)
+                             : (inactive_base + color_off);
+        // LED Colors are BRG order on MF64 hardware
+        *dest++ = src[2];
+        *dest++ = src[0];
+        *dest++ = src[1];
         key_bit <<= 1;
     }
 }
 
 #if MIDI_FEEDBACK_MODE == MIDI_FEEDBACK_ABLETON_MODE
-#warning ABLETON LIVE Midi Feedback Mode
-void midi_color_state(const uint8_t bank, uint8_t *buffer) // (Midi Feedback - Button Colors (Usage)) g_bank_selected, g_display_buffer
+// Matches 2026 midi_color_state @ 0x0fc6..0x1056: flip_button_index + PROGMEM palette read
+void midi_color_state(const uint8_t bank, uint8_t *buffer)
 {
-	// Override the display state of a given arcade button with a color set by
-	// the velocity of a Note On event of the same pitch.
-	// - color scheme is that of ableton live 2017
-
+	(void)bank;
 	uint8_t bank_offset = g_bank_selected * NUM_BUTTONS;
-	for (uint8_t i=bank_offset; i<bank_offset + NUM_BUTTONS; ++i) {
-		uint8_t velocity = g_midi_note_state[0][i]; // Arcade button color info is stored in the first array
-		if (velocity > 0 ){
-			uint8_t key = i & BUTTON_ID_FLAGS; // treat as 64 buttons, only points to g_display_buffer which only stores active bank
+	for (uint8_t i = bank_offset; i < bank_offset + NUM_BUTTONS; ++i) {
+		uint8_t velocity = g_midi_note_state[0][i];
+		if (velocity > 0) {
+			uint8_t key = flip_button_index(i & BUTTON_ID_FLAGS);
 			uint8_t *ptr = buffer + key * 3;
-			// !review: LED Colors are inverted for the MF64 Hardware (led communications) (BRG instead of RGB), this is one place we reverse their order
-			*ptr++ = ableton_midi_feedback_colors[velocity][2];
-			*ptr++ = ableton_midi_feedback_colors[velocity][0];
-			*ptr++ = ableton_midi_feedback_colors[velocity][1];		
+			*ptr++ = pgm_read_byte(&ableton_midi_feedback_colors[velocity][2]);
+			*ptr++ = pgm_read_byte(&ableton_midi_feedback_colors[velocity][0]);
+			*ptr++ = pgm_read_byte(&ableton_midi_feedback_colors[velocity][1]);
 		}
 	}
 }
@@ -398,23 +401,28 @@ void midi_color_state(const uint8_t bank, uint8_t *buffer) // (Midi Feedback - B
 uint8_t geometric_animation_btn_id[CONCURRENT_GEOMETRIC_ANIMATIONS] = {0,0,0,0};
 uint8_t geometric_animation_type[CONCURRENT_GEOMETRIC_ANIMATIONS] = {GEOMETRIC_ANIMATION_TYPE_SQUARE, GEOMETRIC_ANIMATION_TYPE_SQUARE, GEOMETRIC_ANIMATION_TYPE_SQUARE, GEOMETRIC_ANIMATION_TYPE_SQUARE};
 uint8_t geometric_animation_pos[CONCURRENT_GEOMETRIC_ANIMATIONS] = {GEOMETRIC_ANIMATION_STEPS_SQUARE, GEOMETRIC_ANIMATION_STEPS_SQUARE, GEOMETRIC_ANIMATION_STEPS_SQUARE, GEOMETRIC_ANIMATION_STEPS_SQUARE};
-uint8_t geometric_animation_color_id[CONCURRENT_GEOMETRIC_ANIMATIONS] = {0,0,0,0}; //  default_colors index
-uint8_t * geometric_animation_color_ptr[CONCURRENT_GEOMETRIC_ANIMATIONS]; // array of pointers
+uint8_t geometric_animation_color_id[CONCURRENT_GEOMETRIC_ANIMATIONS] = {0,0,0,0};
+// 2026: SRAM cache for PROGMEM default_color entries (referenced by geometric_animation_color_ptr)
+static uint8_t geometric_animation_color_buf[CONCURRENT_GEOMETRIC_ANIMATIONS][3];
+uint8_t * geometric_animation_color_ptr[CONCURRENT_GEOMETRIC_ANIMATIONS];
 
 uint8_t geometric_animation_id = 0;
 uint8_t assign_geometric_animation_id = 0;
 
-
+// Matches 2026 set_geometric_animation_color_source @ 0x1056..0x1116
 void set_geometric_animation_color_source(uint8_t button_id) {
-	// read midi value and use that color to set the pointer
-	// - note: may need to add keypos_to_midipos for other devices (on 64 keypos and midipos are the same)
-	uint8_t velocity = g_midi_note_state[0][button_id+NUM_BUTTONS*g_bank_selected]; // Arcade button color info is stored in the first array
+	uint8_t velocity = g_midi_note_state[0][button_id + NUM_BUTTONS * g_bank_selected];
 	if (velocity <= 0 || velocity >= 121) {
-		geometric_animation_color_ptr[assign_geometric_animation_id] = default_bank_active[g_bank_selected] + button_id*3;
+		geometric_animation_color_ptr[assign_geometric_animation_id] =
+			default_bank_active[g_bank_selected] + button_id * 3;
 	}
 	else {
-		uint8_t color = clamp(((velocity-1)/6)-1,0,19);
-		geometric_animation_color_ptr[assign_geometric_animation_id] = default_color[color];
+		uint8_t color = clamp(((velocity - 1) / 6) - 1, 0, 19);
+		uint8_t *dst = geometric_animation_color_buf[assign_geometric_animation_id];
+		dst[0] = pgm_read_byte(&default_color[color][0]);
+		dst[1] = pgm_read_byte(&default_color[color][1]);
+		dst[2] = pgm_read_byte(&default_color[color][2]);
+		geometric_animation_color_ptr[assign_geometric_animation_id] = dst;
 	}
 }
 
@@ -1044,228 +1052,160 @@ uint8_t pulse_animation(uint8_t pulse_rate)
 	return level;
 }
 
+// 2026 Idle Animations & Host Mode LED Buffer --------------------------------
+
+// unk_1a9a (0x1a9a..0x1bfa, 352 B) — Idle Animation 0: Diagonal Rainbow Sine Wave
+// IEEE-754 float constant 0x3CC90FD0 = 2*pi/256 (~0.024543693f), amplitude 24.0f + 24
+void rainbow_wave_animation_run(uint8_t *buffer)
+{
+	uint8_t base_phase = (uint8_t)(g_rainbow_wave_tick >> 1);
+	uint8_t *ptr = buffer;
+
+	for (uint8_t i = 0; i < NUM_BUTTONS; ++i) {
+		uint8_t row = (i >> 2) & 0x07;
+		uint8_t col = (i & 0x03) + ((i >= 32) ? 4 : 0);
+		uint8_t diag = (uint8_t)((7 - col) + row);
+		int16_t phase = (uint8_t)(base_phase + (uint8_t)(diag * 10));
+
+		float r_sin = sin((float)phase * 0.024543693f);
+		float g_sin = sin((float)(phase + 85) * 0.024543693f);
+		float b_sin = sin((float)(phase + 170) * 0.024543693f);
+
+		// Hardware BRG order
+		ptr[0] = (uint8_t)((uint8_t)(b_sin * 24.0f) + 24);
+		ptr[1] = (uint8_t)((uint8_t)(r_sin * 24.0f) + 24);
+		ptr[2] = (uint8_t)((uint8_t)(g_sin * 24.0f) + 24);
+		ptr += 3;
+	}
+
+	g_rainbow_wave_tick += 8;
+}
+
+// unk_1bfa (0x1bfa..0x1c0c, 18 B) — Reset radial pulse animation phases
+void radial_pulse_animation_setup(void)
+{
+	g_radial_wave_phase  = 0;
+	g_radial_color_phase = 0;
+}
+
+// unk_1c0c (0x1c0c..0x1d5e, 338 B) — Idle Animation 2: Fixed-point Center-Outward Radial Pulse
+// Calls sintable() in random.c (which brings sin_table/grad_table back into flash)
+void radial_pulse_animation_run(uint8_t *buffer)
+{
+	g_radial_wave_phase  += 2;
+	g_radial_color_phase += 1;
+
+	memset(buffer, 0, NUM_BUTTONS * 3);
+
+	for (uint8_t row = 0; row < 8; ++row) {
+		uint8_t dy = (row < 4) ? (uint8_t)(3 - row) : (uint8_t)(row - 4);
+		for (uint8_t col = 0; col < 8; ++col) {
+			uint8_t btn = get_button_id_from_row_column(row, col);
+			if (btn == 0xFF) {
+				continue;
+			}
+			uint8_t dx = (col < 4) ? (uint8_t)(3 - col) : (uint8_t)(col - 4);
+			uint8_t dist = (uint8_t)(dx + dy);
+
+			uint8_t wave_phase = (uint8_t)((uint8_t)g_radial_wave_phase - (uint8_t)(dist * 20));
+			uint8_t wave = (uint8_t)(sintable(wave_phase) + 127);
+
+			uint8_t cphase = (uint8_t)g_radial_color_phase;
+			int16_t r = (int16_t)sintable(cphase) + 127;
+			int16_t g = (int16_t)sintable((uint8_t)(cphase + 85)) + 127;
+			int16_t b = (int16_t)sintable((uint8_t)(cphase + 170)) + 127;
+
+			uint8_t *ptr = buffer + (btn * 3);
+			// Hardware BRG order, scaled by >> 10 (range 0..63)
+			ptr[0] = (uint8_t)(((uint16_t)b * wave) >> 10);
+			ptr[1] = (uint8_t)(((uint16_t)r * wave) >> 10);
+			ptr[2] = (uint8_t)(((uint16_t)g * wave) >> 10);
+		}
+	}
+}
+
 // Global Functions -----------------------------------------------------------
 
-void default_display_run(void) //const uint8_t bank, g_bank_selected
-						 //const uint16_t key_state, , g_key_state
-						//	   uint8_t *buffer), g_display_buffer
+// Matches 2026 default_display_run @ 0x1d5e..0x1e8f
+void default_display_run(void)
 {
-	// - Set LEDs based on Button Press State
-	//info_display_inactive();//g_bank_selected, g_display_buffer);
-	info_display_active(); //g_bank_selected, g_key_state, g_display_buffer);
-		
-	// ... and allow the user to write colors using MIDI input.
+	// In 2026 Host/Programmer mode, copy direct-RGB host buffer verbatim
+	if (host_mode_is_active()) {
+		memcpy(g_display_buffer, g_host_led_buffer, NUM_BUTTONS * 3);
+		return;
+	}
+
+	info_display_active();
 	midi_color_state(g_bank_selected, g_display_buffer);
 	midi_animation_state(g_bank_selected, g_display_buffer);
-	
-	// Sleep Animation
-	// Increment timing counters
-	if (half_ms_counter >= 2000)
-	{
+
+	// Sleep animation timing counters
+	if (half_ms_counter >= 2000) {
 		half_ms_counter = 0;
 		one_second_counter += 1;
-		if (one_second_counter >= 60)
-		{
+		if (one_second_counter >= 60) {
 			sleep_minute_counter += 1;
 			one_second_counter = 0;
 		}
 	}
-		
-	// After a certain period of inactivity display rainbow pattern until
-	// next key press.
-	// If the Sleep Time is set to 0 never activate the sleep mode
-	if(G_EE_SLEEP_TIME)
-	{
-		if (sleep_minute_counter == G_EE_SLEEP_TIME)
-		{
+
+	if (G_EE_SLEEP_TIME) {
+		if (sleep_minute_counter == G_EE_SLEEP_TIME) {
+			g_rainbow_wave_tick = 0;
 			ball_demo_setup();
-			sleep_minute_counter +=1;
+			radial_pulse_animation_setup();
+			sleep_minute_counter += 1;
 		}
-		if (sleep_minute_counter > G_EE_SLEEP_TIME)
-		{
-			ball_demo_run(g_display_buffer);
+		if (sleep_minute_counter > G_EE_SLEEP_TIME) {
+			if (G_EE_IDLE_ANIMATION != g_prev_idle_anim) {
+				g_rainbow_wave_tick = 0;
+				ball_demo_setup();
+				radial_pulse_animation_setup();
+				g_prev_idle_anim = G_EE_IDLE_ANIMATION;
+			}
+			if (G_EE_IDLE_ANIMATION == IDLE_ANIM_RAINBOW_WAVE) {
+				rainbow_wave_animation_run(g_display_buffer);
+			} else if (G_EE_IDLE_ANIMATION == IDLE_ANIM_BALL_DEMO) {
+				ball_demo_run(g_display_buffer);
+			} else {
+				radial_pulse_animation_run(g_display_buffer);
+			}
 		}
-		if (g_key_down)
-		{
+		if (g_key_down) {
 			one_second_counter = 0;
-			sleep_minute_counter=0;
+			sleep_minute_counter = 0;
+			g_prev_idle_anim = G_EE_IDLE_ANIMATION;
 		}
 	}
+
 	geometric_animation_state(g_bank_selected, g_display_buffer);
-	
-	#if ENABLE_RGB_TEST > 0
-	rgb_test_animation_state(g_display_buffer);
-	#endif	
 }
 
-#define LAVENDER_GREEN_LIMIT 0x24 // Can't be lavender if it has a lot of green (MF3D Patch)
-#define MF3D_UTILITY_BRIGHT_COLOR_LIMIT 0x80
-#define MF3D_UTILITY_DIM_COLOR_LIMIT 0x27
-// Sysex Configuration Extensions -----------------------------------------------
-// - !review (adust functions below): MF3D Compatibility Patch (allow 20 colors that are scaled for power)
-// -- this could be updated to a simpler equation, but 
-// --- you need to be very careful about power draw. 128 leds can pull up to 2-Amps
-// ---- but usb devices are limited to 0.5-Amps
-void adjust_inactive_bank_leds_for_power(uint8_t bank, uint8_t offset, uint8_t size)
+// 0x1e90..0x1e9f (16 B): zero the 192-byte host-mode RGB buffer
+void host_led_clear(void)
 {
-	for (uint8_t this_byte = offset; this_byte < offset + size; this_byte+=3) {
-		uint8_t this_rgb[3];
-		uint8_t this_color_id;
-		this_rgb[0] = default_bank_inactive[bank][this_byte];
-		this_rgb[1] = default_bank_inactive[bank][this_byte+1];
-		this_rgb[2] = default_bank_inactive[bank][this_byte+2];
-		if (!this_rgb[0]) // No Red
-		{
-			if (!this_rgb[1]) // Blue or Off (No Red No Green)
-			{
-				if (!this_rgb[2]) { // Case: Off -> No Change actually necessary
-					this_color_id = COLORID_OFF;
-				}
-				else { // BLUE
-					if (this_rgb[2] == default_color[COLORID_BLUE][2]) {continue;} // Patch: do not change if already assigned as MF64 Color
-					this_color_id = this_rgb[2] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_BLUE : COLORID_BLUE_DIM;
-				}
-			}
-			else if (!this_rgb[2]) // GREEN only (no red no blue)
-			{
-				if (this_rgb[1] == default_color[COLORID_GREEN][1]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[1] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_GREEN : COLORID_GREEN_DIM;
-			}
-			else  // No Red, Yes Green, Yes Blue: CYAN
-			{
-				if (this_rgb[1] == default_color[COLORID_CYAN][1]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[1] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_CYAN : COLORID_CYAN_DIM;
-			}
-		}
-		else if (!this_rgb[1]) // Yes Red, No Green
-		{
-			if (!this_rgb[2]) // RED ONLY
-			{
-				if (this_rgb[0] == default_color[COLORID_RED][0]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_RED : COLORID_RED_DIM;
-			}
-			else // Red and Blue (PINK) Note Lavender has some green in it
-			{
-				if (this_rgb[0] == default_color[COLORID_PINK][0]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_PINK : COLORID_PINK_DIM;
-			}
-			
-		}
-		else if (!this_rgb[2]) // Yes Red, Yes Green, No Blue (Yellow or 
-		{
-			// Yellow, Orange, or Chartreuse (rx midi (value is *2) chart:5f,7f,00, yellow: 7f,5f,00, orange: 7f,22,00)
-			if (this_rgb[0] < this_rgb[1]) // CHARTRUESE: more green than red 
-			{
-				if (this_rgb[1] == default_color[COLORID_CHARTREUSE][1]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[1] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_CHARTREUSE : COLORID_CHARTREUSE_DIM;
-			}
-			else if (this_rgb[0] >> 1 >= this_rgb[1]) // ORANGE: more than twice as much red as green
-			{
-				if (this_rgb[0] == default_color[COLORID_ORANGE][0]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_ORANGE : COLORID_ORANGE_DIM;				
-			}
-			else // YELLOW 
-			{
-				if (this_rgb[0] == default_color[COLORID_YELLOW][0]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_YELLOW : COLORID_YELLOW_DIM;
-			}
-		}
-		else // White or lavender
-		{
-			if (this_rgb[1] > LAVENDER_GREEN_LIMIT) {  // White
-				this_color_id = COLORID_WHITE;//this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_WHITE
-			}
-			else { // Lavender
-				// - If blue is bright, assume lavendar is intended to be bright
-				if (this_rgb[2] == default_color[COLORID_LAVENDER][2]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_LAVENDER : COLORID_LAVENDER_DIM;			
-			}
-			
-		}
-		default_bank_inactive[bank][this_byte] = default_color[this_color_id][0];
-		default_bank_inactive[bank][this_byte+1] = default_color[this_color_id][1];
-		default_bank_inactive[bank][this_byte+2] = default_color[this_color_id][2];
+	memset(g_host_led_buffer, 0, sizeof(g_host_led_buffer));
+}
+
+// 0x1ea0..0x1eb7 (24 B): write direct RGB (stored in hardware BRG order)
+void host_led_set_rgb(uint8_t button_id, uint8_t red, uint8_t green, uint8_t blue)
+{
+	if (button_id < NUM_BUTTONS) {
+		uint8_t *ptr = g_host_led_buffer + (button_id * 3);
+		ptr[0] = blue;
+		ptr[1] = red;
+		ptr[2] = green;
 	}
 }
-void adjust_active_bank_leds_for_power(uint8_t bank, uint8_t offset, uint8_t size)
+
+// unk_1eb8 (0x1eb8..0x1efc, 68 B): set host LED from PROGMEM Ableton palette
+void host_led_set_palette(uint8_t button_id, uint8_t velocity)
 {
-	//default_bank_inactive[bank][offset + idx] = ((*buffer++) * 2);
-	for (uint8_t this_byte = offset; this_byte < offset + size; this_byte+=3) { 
-		uint8_t this_rgb[3];
-		uint8_t this_color_id;
-		this_rgb[0] = default_bank_active[bank][this_byte];
-		this_rgb[1] = default_bank_active[bank][this_byte+1];
-		this_rgb[2] = default_bank_active[bank][this_byte+2];
-		if (!this_rgb[0]) // No Red
-		{
-			if (!this_rgb[1]) // Blue or Off (No Red No Green)
-			{
-				if (!this_rgb[2]) { // Case: Off -> No Change actually necessary
-					this_color_id = COLORID_OFF;
-				}
-				else { // BLUE
-					if (this_rgb[2] == default_color[COLORID_BLUE][2]) {continue;} // Patch: do not change if already assigned as MF64 Color
-					this_color_id = this_rgb[2] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_BLUE : COLORID_BLUE_DIM;
-				}
-			}
-			else if (!this_rgb[2]) // GREEN only (no red no blue)
-			{
-				if (this_rgb[1] == default_color[COLORID_GREEN][1]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[1] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_GREEN : COLORID_GREEN_DIM;
-			}
-			else  // No Red, Yes Green, Yes Blue: CYAN
-			{
-				if (this_rgb[1] == default_color[COLORID_CYAN][1]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[1] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_CYAN : COLORID_CYAN_DIM;
-			}
-		}
-		else if (!this_rgb[1]) // Yes Red, No Green
-		{
-			if (!this_rgb[2]) // RED ONLY
-			{
-				if (this_rgb[0] == default_color[COLORID_RED][0]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_RED : COLORID_RED_DIM;
-			}
-			else // Red and Blue (PINK) Note Lavender has some green in it
-			{
-				if (this_rgb[0] == default_color[COLORID_PINK][0]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_PINK : COLORID_PINK_DIM;
-			}
-			
-		}
-		else if (!this_rgb[2]) // Yes Red, Yes Green, No Blue (Yellow or 
-		{
-			// Yellow, Orange, or Chartreuse (rx midi (value is *2) chart:5f,7f,00, yellow: 7f,5f,00, orange: 7f,22,00)
-			if (this_rgb[0] < this_rgb[1]) // CHARTRUESE: more green than red 
-			{
-				if (this_rgb[1] == default_color[COLORID_CHARTREUSE][1]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[1] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_CHARTREUSE : COLORID_CHARTREUSE_DIM;
-			}
-			else if (this_rgb[0] >> 1 >= this_rgb[1]) // ORANGE: more than twice as much red as green
-			{
-				if (this_rgb[0] == default_color[COLORID_ORANGE][0]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_ORANGE : COLORID_ORANGE_DIM;				
-			}
-			else // YELLOW 
-			{
-				if (this_rgb[0] == default_color[COLORID_YELLOW][0]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_YELLOW : COLORID_YELLOW_DIM;
-			}
-		}
-		else // White or lavender
-		{
-			if (this_rgb[1] > LAVENDER_GREEN_LIMIT) {  // White
-				this_color_id = COLORID_WHITE;//this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_WHITE
-			}
-			else { // Lavender
-				// - If blue is bright, assume lavendar is intended to be bright
-				if (this_rgb[2] == default_color[COLORID_LAVENDER][2]) {continue;} // Patch: do not change if already assigned as MF64 Color
-				this_color_id = this_rgb[0] > MF3D_UTILITY_BRIGHT_COLOR_LIMIT ? COLORID_LAVENDER : COLORID_LAVENDER_DIM;			
-			}
-			
-		}
-		default_bank_active[bank][this_byte] = default_color[this_color_id][0];
-		default_bank_active[bank][this_byte+1] = default_color[this_color_id][1];
-		default_bank_active[bank][this_byte+2] = default_color[this_color_id][2];
+	if (button_id < NUM_BUTTONS) {
+		uint8_t *ptr = g_host_led_buffer + (button_id * 3);
+		uint8_t idx = velocity & 0x7F;
+		ptr[0] = pgm_read_byte(&ableton_midi_feedback_colors[idx][2]);
+		ptr[1] = pgm_read_byte(&ableton_midi_feedback_colors[idx][0]);
+		ptr[2] = pgm_read_byte(&ableton_midi_feedback_colors[idx][1]);
 	}
 }

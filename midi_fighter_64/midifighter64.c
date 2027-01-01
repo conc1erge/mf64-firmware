@@ -46,11 +46,11 @@
 #include "random.h"
 #include "display.h"
 #include "constants.h"
-#include "accel_gyro.h"
 #include "usb_descriptors.h"
 #include "jumptoboot.h"
 #include "sysex.h"
 #include "config.h"
+#include "features_20260917.h"
 
 
 
@@ -106,9 +106,10 @@ void EVENT_USB_Device_Connect(void)
 
 // The device is no longer connected to a host.
 //
+// Matches 2026 EVENT_USB_Device_Disconnect @ 0x451c: clears host mode on disconnect
 void EVENT_USB_Device_Disconnect(void)
 {
-    // Indicate that USB is disconnected.
+    host_mode_reset();
 }
 
 // Device has enumerated. Set up the Endpoints.
@@ -454,6 +455,72 @@ bool InterpretUsbMidiMessage(MIDI_EventPacket_t input_event) {
 #if ENABLE_LUFA_2015_LARGE_PACKET_UPGRADE > 0
 
 
+// unk_4628 (0x4628..0x4742, 282 B) — Outlined helper from Midifighter_GetIncomingUsbMidiMessages
+// ABI in 2026 binary: r24=channel, r22=data1 (note/cc), r20=data2 (val), r18=is_cc, r16=is_note_on
+void handle_incoming_midi_message(uint8_t channel, uint8_t data1, uint8_t data2,
+                                  uint8_t is_cc, uint8_t is_note_on)
+{
+	if (host_mode_handle_midi_in(channel, data1, data2, is_cc)) {
+		return;
+	}
+
+	if (is_cc) {
+		if (channel == G_EE_MIDI_CHANNEL && data1 == MF64_BANK_CC) {
+			uint8_t bank = data2 > 0 ? 1 : 0;
+			change_bank(bank);
+		}
+		return;
+	}
+
+	if (is_note_on) {
+		if (channel == G_EE_MIDI_CHANNEL) {
+			uint8_t key_id = midi_note_to_button(data1);
+			if (key_id != 0xFF) {
+				g_midi_note_state[MIDI_CHANNEL_INDEX_CONTROL_BANKS][key_id] = data2;
+				#if ENABLE_NOTE_OFF_FEEDBACK_DELAY > 0
+				g_midi_note_off_counter[key_id] = 0;
+				#endif
+			}
+		} else if (channel == ((G_EE_MIDI_CHANNEL - 1) & 0x0F)) {
+			uint8_t key_id = midi_note_to_button(data1);
+			if (key_id != 0xFF) {
+				key_id += NUM_BUTTONS;
+				g_midi_note_state[MIDI_CHANNEL_INDEX_CONTROL_BANKS][key_id] = data2;
+				#if ENABLE_NOTE_OFF_FEEDBACK_DELAY > 0
+				g_midi_note_off_counter[key_id] = 0;
+				#endif
+			}
+		} else if (channel == ((G_EE_MIDI_CHANNEL + 1) & 0x0F)) {
+			g_midi_note_state[MIDI_CHANNEL_INDEX_ANIMATIONS][data1] = data2;
+		}
+	} else {
+		if (channel == G_EE_MIDI_CHANNEL) {
+			uint8_t key_id = midi_note_to_button(data1);
+			if (key_id != 0xFF) {
+				#if ENABLE_NOTE_OFF_FEEDBACK_DELAY <= 0
+				g_midi_note_state[MIDI_CHANNEL_INDEX_CONTROL_BANKS][key_id] = 0;
+				#else
+				uint8_t time_8bit = (system_time_ms & 0x7F) | 0x80;
+				g_midi_note_off_counter[key_id] = time_8bit;
+				#endif
+			}
+		} else if (channel == ((G_EE_MIDI_CHANNEL - 1) & 0x0F)) {
+			uint8_t key_id = midi_note_to_button(data1);
+			if (key_id != 0xFF) {
+				key_id += NUM_BUTTONS;
+				#if ENABLE_NOTE_OFF_FEEDBACK_DELAY <= 0
+				g_midi_note_state[MIDI_CHANNEL_INDEX_CONTROL_BANKS][key_id] = 0;
+				#else
+				uint8_t time_8bit = (system_time_ms & 0x7F) | 0x80;
+				g_midi_note_off_counter[key_id] = time_8bit;
+				#endif
+			}
+		} else if (channel == ((G_EE_MIDI_CHANNEL + 1) & 0x0F)) {
+			g_midi_note_state[MIDI_CHANNEL_INDEX_ANIMATIONS][data1] = 0;
+		}
+	}
+}
+
 void Midifighter_GetIncomingUsbMidiMessages(void) {
 	static MIDI_EventPackets_t input_events;
 	uint16_t usb_rx_fail_count = 0;
@@ -494,6 +561,72 @@ void Midifighter_GetIncomingUsbMidiMessages(void) {
 	}
 }
 #else // DISABLE_LUFA_2015_LARGE_PACKET_UPGRADE
+// unk_4628 (0x4628..0x4742, 282 B) — Outlined helper from Midifighter_GetIncomingUsbMidiMessages
+// ABI in 2026 binary: r24=channel, r22=data1 (note/cc), r20=data2 (val), r18=is_cc, r16=is_note_on
+void handle_incoming_midi_message(uint8_t channel, uint8_t data1, uint8_t data2,
+                                  uint8_t is_cc, uint8_t is_note_on)
+{
+	if (host_mode_handle_midi_in(channel, data1, data2, is_cc)) {
+		return;
+	}
+
+	if (is_cc) {
+		if (channel == G_EE_MIDI_CHANNEL && data1 == MF64_BANK_CC) {
+			uint8_t bank = data2 > 0 ? 1 : 0;
+			change_bank(bank);
+		}
+		return;
+	}
+
+	if (is_note_on) {
+		if (channel == G_EE_MIDI_CHANNEL) {
+			uint8_t key_id = midi_note_to_button(data1);
+			if (key_id != 0xFF) {
+				g_midi_note_state[MIDI_CHANNEL_INDEX_CONTROL_BANKS][key_id] = data2;
+				#if ENABLE_NOTE_OFF_FEEDBACK_DELAY > 0
+				g_midi_note_off_counter[key_id] = 0;
+				#endif
+			}
+		} else if (channel == ((G_EE_MIDI_CHANNEL - 1) & 0x0F)) {
+			uint8_t key_id = midi_note_to_button(data1);
+			if (key_id != 0xFF) {
+				key_id += NUM_BUTTONS;
+				g_midi_note_state[MIDI_CHANNEL_INDEX_CONTROL_BANKS][key_id] = data2;
+				#if ENABLE_NOTE_OFF_FEEDBACK_DELAY > 0
+				g_midi_note_off_counter[key_id] = 0;
+				#endif
+			}
+		} else if (channel == ((G_EE_MIDI_CHANNEL + 1) & 0x0F)) {
+			g_midi_note_state[MIDI_CHANNEL_INDEX_ANIMATIONS][data1] = data2;
+		}
+	} else {
+		if (channel == G_EE_MIDI_CHANNEL) {
+			uint8_t key_id = midi_note_to_button(data1);
+			if (key_id != 0xFF) {
+				#if ENABLE_NOTE_OFF_FEEDBACK_DELAY <= 0
+				g_midi_note_state[MIDI_CHANNEL_INDEX_CONTROL_BANKS][key_id] = 0;
+				#else
+				uint8_t time_8bit = (system_time_ms & 0x7F) | 0x80;
+				g_midi_note_off_counter[key_id] = time_8bit;
+				#endif
+			}
+		} else if (channel == ((G_EE_MIDI_CHANNEL - 1) & 0x0F)) {
+			uint8_t key_id = midi_note_to_button(data1);
+			if (key_id != 0xFF) {
+				key_id += NUM_BUTTONS;
+				#if ENABLE_NOTE_OFF_FEEDBACK_DELAY <= 0
+				g_midi_note_state[MIDI_CHANNEL_INDEX_CONTROL_BANKS][key_id] = 0;
+				#else
+				uint8_t time_8bit = (system_time_ms & 0x7F) | 0x80;
+				g_midi_note_off_counter[key_id] = time_8bit;
+				#endif
+			}
+		} else if (channel == ((G_EE_MIDI_CHANNEL + 1) & 0x0F)) {
+			g_midi_note_state[MIDI_CHANNEL_INDEX_ANIMATIONS][data1] = 0;
+		}
+	}
+}
+
 void Midifighter_GetIncomingUsbMidiMessages(void) {
     // If there is data in the Endpoint for us to read, get a USB-MIDI
     // packet to process. Endpoint_IsReadWriteAllowed() returns true if
@@ -588,131 +721,25 @@ void Midifighter_GetIncomingUsbMidiMessages(void) {
 			}
 			break;
 
-			 // MIDI Feedback and MIDI Sysex Rx
+			 // MIDI Feedback and MIDI Sysex Rx (delegated to handle_incoming_midi_message in 2026)
 			case 0x9 :
-			{
-				 // A NoteOn event was found, if the Channel is within the
-				// correct range update the stored velocity
-				uint8_t channel = input_event.Data1 & 0x0f;
-				if (channel == G_EE_MIDI_CHANNEL) { // Bank 1: key_id 0-63
-					uint8_t note = input_event.Data2;
-					uint8_t velocity = input_event.Data3;
-					uint8_t channel_index = MIDI_CHANNEL_INDEX_CONTROL_BANKS;
-					uint8_t key_id = note - MIDI_BASENOTE;
-					if (key_id < NUM_BUTTONS) {
-						g_midi_note_state[channel_index][key_id] = velocity;
-						#if ENABLE_NOTE_OFF_FEEDBACK_DELAY > 0
-						  g_midi_note_off_counter[key_id] = 0;
-						#endif						
-						#if ENABLE_TEST_OUT_NOTE_COUNTERS > 0
-						note_on_count += 1;
-						#endif
-					}
-				
-				}
-				else if (channel == ((G_EE_MIDI_CHANNEL-1) & 0x0F) ) { // Bank 2: key_id 64-127
-					uint8_t note = input_event.Data2;
-					uint8_t velocity = input_event.Data3;
-					uint8_t channel_index = MIDI_CHANNEL_INDEX_CONTROL_BANKS;
-					uint8_t key_id = note - MIDI_BASENOTE;
-					if (key_id < NUM_BUTTONS) {
-						key_id += NUM_BUTTONS;
-						g_midi_note_state[channel_index][key_id] = velocity;
-						#if ENABLE_NOTE_OFF_FEEDBACK_DELAY > 0
-						  g_midi_note_off_counter[key_id] = 0;
-						#endif					
-					}
-				}
-				else if (channel == ((G_EE_MIDI_CHANNEL+1) & 0x0F) ) { // Animation Bank
-					uint8_t note = input_event.Data2;
-					uint8_t velocity = input_event.Data3;
-					uint8_t channel_index = MIDI_CHANNEL_INDEX_ANIMATIONS;
-					g_midi_note_state[channel_index][note] = velocity;
-				}
-			}
-			break;
+				handle_incoming_midi_message(input_event.Data1 & 0x0F,
+				                             input_event.Data2,
+				                             input_event.Data3,
+				                             0, 1);
+				break;
 			case 0x8 :
-			{
-				// A NoteOff event, so record a zero in the MIDI
-				// keystate. Yes, a noteoff can have a "velocity",
-				// but we're relying on the keystate to be zero when
-				// we have a noteoff, otherwise the LEDs won't match
-				// the state when we come to calculate them.
-				uint8_t channel = input_event.Data1 & 0x0f;
-				if (channel == G_EE_MIDI_CHANNEL) { // Bank 1: key_id 0-63
-					uint8_t note = input_event.Data2;
-					//uint8_t velocity = input_event.Data3;
-					uint8_t key_id = note - MIDI_BASENOTE;
-					if (key_id < NUM_BUTTONS) {
-						#if ENABLE_NOTE_OFF_FEEDBACK_DELAY <= 0
-						  uint8_t channel_index = MIDI_CHANNEL_INDEX_CONTROL_BANKS;
-						  g_midi_note_state[channel_index][key_id] = 0;
-						#else // NOTE OFF Feedback delay enabled
-						  uint8_t time_8bit = (system_time_ms & 0x7F) | 0x80;
-						  g_midi_note_off_counter[key_id] = time_8bit; // set flag, will auto-update g_midi_note_state later
-						#endif
-						
-						#if ENABLE_TEST_OUT_NOTE_COUNTERS > 0
-						  note_off_count += 1;
-						#endif
-					}
-				}
-				else if (channel == ((G_EE_MIDI_CHANNEL-1) & 0x0F) ) { // Bank 2: key_id 64-127
-					uint8_t note = input_event.Data2;
-					//uint8_t velocity = input_event.Data3;
-					uint8_t key_id = note - MIDI_BASENOTE;
-					if (key_id < NUM_BUTTONS) {
-						key_id += NUM_BUTTONS; // increment key_id for bank 2
-						#if ENABLE_NOTE_OFF_FEEDBACK_DELAY <= 0
-						  uint8_t channel_index = MIDI_CHANNEL_INDEX_CONTROL_BANKS;
-						  g_midi_note_state[channel_index][key_id] = 0;
-						#else // NOTE OFF Feedback delay enabled
-						  uint8_t time_8bit = (system_time_ms & 0x7F) | 0x80;
-						  g_midi_note_off_counter[key_id] = time_8bit; // set flag, will auto-update g_midi_note_state later
-						#endif					
-					}
-				}
-				else if (channel == ((G_EE_MIDI_CHANNEL+1) & 0x0F) ) { // Animation Bank
-					uint8_t note = input_event.Data2;
-					//uint8_t velocity = input_event.Data3;
-					uint8_t channel_index = MIDI_CHANNEL_INDEX_ANIMATIONS;
-					g_midi_note_state[channel_index][note] = 0;  // animation note off's occur immediately and use note and not key_id (both banks on single channel)
-				}			
-			}
-			break;
-
-
-			case 0xB : // MIDI CC
-			{
-				// if channel is in correct range...
-				uint8_t channel = input_event.Data1 & 0x0f;
-				if (channel == G_EE_MIDI_CHANNEL) { // Bank 1: key_id 0-63
-					uint8_t cc = input_event.Data2;
-					uint8_t velocity = input_event.Data3;                
-					if (cc == MF64_BANK_CC) {
-						uint8_t bank = velocity > 0 ? 1:0;
-						change_bank(bank); // do not send a notification back!
-					}
-				}
-
-				// !test: led colors and power
-				#if ENABLE_TEST_IN_LED_CALIBRATION > 0
-				uint8_t cc = input_event.Data2;
-				uint8_t cc_value = input_event.Data3;
-				if (cc == 0) {
-					led_set_test_colors(cc_value, 0xFF, 0xFF); // Red (> 0x7F means no change)
-				}
-				else if (cc == 1) {
-					// Green
-					led_set_test_colors(0xFF, cc_value, 0xFF);
-				}
-				else if (cc == 2) {
-					// Blue
-					led_set_test_colors(0xFF, 0xFF, cc_value);
-				}
-				#endif
-			}
-			break;
+				handle_incoming_midi_message(input_event.Data1 & 0x0F,
+				                             input_event.Data2,
+				                             0,
+				                             0, 0);
+				break;
+			case 0xB :
+				handle_incoming_midi_message(input_event.Data1 & 0x0F,
+				                             input_event.Data2,
+				                             input_event.Data3,
+				                             1, 0);
+				break;
 			case 0x4 :
 				{
 					// 3 byte sysex start or continue
@@ -800,54 +827,49 @@ void Midifighter_Task(void)
 			Midifighter_GetIncomingUsbMidiMessages();
 			#endif
             if (g_key_down & key_bit) {
-                // There's a key down, put a NoteOn and/or CC event into the stream.
-                uint8_t note = midi_64_key_to_note(i);
+                // 2026: Host mode intercepts button press first (unk_23ba)
+                if (!host_mode_handle_key_down(i)) {
+                    uint8_t note = button_to_midi_note(flip_button_index(i));
 
-				if (G_EE_MIDI_OUTPUT_MODE < MIDI_OUTPUT_MODE_CCS_ONLY) {
-				    midi_stream_note(note, true);
-                }
+                    if (G_EE_MIDI_OUTPUT_MODE < MIDI_OUTPUT_MODE_CCS_ONLY) {
+                        midi_stream_note(note, true);
+                    }
 
-                if (G_EE_MIDI_OUTPUT_MODE > MIDI_OUTPUT_MODE_NOTES_ONLY)
-                {
-				    midi_stream_raw_cc(G_EE_MIDI_CHANNEL,note,127);
+                    if (G_EE_MIDI_OUTPUT_MODE > MIDI_OUTPUT_MODE_NOTES_ONLY) {
+                        midi_stream_raw_cc(G_EE_MIDI_CHANNEL, note, 127);
+                    }
+
+                    if (G_EE_ANIMATIONS < GEOMETRIC_ANIMATION_TYPES) {
+                        start_geometric_animation(i, G_EE_ANIMATIONS);
+                    }
                 }
-				// record what bank this 'on' message occured in
-				if (g_bank_selected <= 0) {
-					g_key_bank_last_up &= ~key_bit;
-				} else {
-					g_key_bank_last_up |= key_bit;
-					
-				}
-				
-				// Trigger Animation if Applicable
-				if (G_EE_ANIMATIONS < GEOMETRIC_ANIMATION_TYPES) {
-					start_geometric_animation(i, G_EE_ANIMATIONS);
-				}
-				
-				key_pressed(i); // button hold functions
+                // Record what bank this 'on' message occurred in
+                if (g_bank_selected <= 0) {
+                    g_key_bank_last_up &= ~key_bit;
+                } else {
+                    g_key_bank_last_up |= key_bit;
+                }
+                key_pressed(i); // button hold functions
             }
             if (g_key_up & key_bit) {
-                // There's a key up, put a NoteOff event onto the stream.
-                uint8_t note = midi_64_key_to_note(i);
-				// Adjust channel based on where the note was triggered (so bank changes don't result in stuck notes
-				uint8_t channel = g_key_bank_last_up & key_bit ? (G_EE_MIDI_CHANNEL-1) & 0x0F : G_EE_MIDI_CHANNEL;
-				// Output Note Message
-				if (G_EE_MIDI_OUTPUT_MODE < MIDI_OUTPUT_MODE_CCS_ONLY) {
-				    midi_stream_note_ch(channel, note, false);
-			    }
-				// Output CC Message
-                if (G_EE_MIDI_OUTPUT_MODE > MIDI_OUTPUT_MODE_NOTES_ONLY)
-                {
-					midi_stream_raw_cc(G_EE_MIDI_CHANNEL,note,0);
-				}
-				// Service Button 'Hold' functions
-				key_released(i); // button hold functions
+                // 2026: Host mode handles matching Note Off if pressed in host mode (unk_2404)
+                if (!host_mode_handle_key_up(i)) {
+                    uint8_t note = button_to_midi_note(flip_button_index(i));
+                    uint8_t channel = g_key_bank_last_up & key_bit ? ((G_EE_MIDI_CHANNEL - 1) & 0x0F) : G_EE_MIDI_CHANNEL;
+                    if (G_EE_MIDI_OUTPUT_MODE < MIDI_OUTPUT_MODE_CCS_ONLY) {
+                        midi_stream_note_ch(channel, note, false);
+                    }
+                    if (G_EE_MIDI_OUTPUT_MODE > MIDI_OUTPUT_MODE_NOTES_ONLY) {
+                        midi_stream_raw_cc(G_EE_MIDI_CHANNEL, note, 0);
+                    }
+                }
+                key_released(i); // button hold functions
             }
             key_bit <<= 1;
         }
     }
-	// Combos: Detect Button Combination presses
-    if (G_EE_COMBOS_ENABLE)
+	// Combos: suppressed while in 2026 Host/Programmer mode (0x4b40)
+    if (G_EE_COMBOS_ENABLE && !host_mode_is_active())
     {
             // Recognize combo key events
             // --------------------------
@@ -936,8 +958,10 @@ void Midifighter_Task(void)
 		}
 		#endif
 
-		// Handle Bank Select Buttons // !review: this doesn't really need to be here...		
-		service_bank_select_buttons();// !review: positioned here because it is called less frequently
+		// Handle Bank Select Buttons (suppressed in 2026 Host/Programmer mode @ 0x4be2)
+		if (!host_mode_is_active()) {
+			service_bank_select_buttons();
+		}
 
 
 		// Handle 'Note Off Delay', since it only actually matters here
@@ -1025,7 +1049,14 @@ int main(void)
 
         //led_set_state(0x8421,0x00ffffff);
         while(1);
-    }  
+    }
+
+    // 2026 addition (0x4caa..0x4cd3): Factory hardware self-test mode.
+    // Runs on fresh EEPROM (g_self_test_passed != 0xAB) or if button 1 is held at boot.
+    if (g_self_test_passed != EE_SELF_TEST_PASSED_MAGIC || (g_key_state & 0x02)) {
+        led_enable();
+        factory_self_test();
+    }
 	
     // Start up USB system now that everything else is safely squared away
     // and our globals are setup.

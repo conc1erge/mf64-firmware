@@ -24,11 +24,11 @@
 #include "led.h"
 //#include "constants.h" // imported in led.h
 #include "random.h"
-#include "circular_buffer.h"
 #include "eeprom.h"
 #include "display.h"
 #include "key.h"
 #include "midi.h"
+#include "features_20260917.h"
 
 // Global variables ------------------------------------------------------------
 
@@ -514,17 +514,100 @@ void led_update_pixel_group3(uint8_t *buffer)
 	return;
 }
 
+// unk_2c16 (0x2c16..0x2c98, 130 B):
+// Multiplies each BRG channel by Q8 scale (>> 8) and packs into a 24-bit word
+// matching the byte layout read by led_update_pixel_group*().
+static uint32_t led_scale_pixel_24bit(const uint8_t *px, uint16_t scale)
+{
+	uint32_t b0 = (uint8_t)(((uint16_t)px[0] * scale) >> 8);
+	uint32_t b1 = (uint8_t)(((uint16_t)px[1] * scale) >> 8);
+	uint32_t b2 = (uint8_t)(((uint16_t)px[2] * scale) >> 8);
+	return (b2 << 16) | (b1 << 8) | b0;
+}
+
+// unk_3006..0x324e (4 x 146 B): Q8 brightness-scaled WS2812/SK6812 bit-bang drivers
+#define DEFINE_SCALED_GROUP_FN(fn_name, port_reg, pin_mask)             \
+void fn_name(const uint8_t *buffer, uint16_t scale)                     \
+{                                                                       \
+	uint32_t pixel_word = 0;                                            \
+	for (uint8_t this_led = 0; this_led <= 31; this_led++) {            \
+		if ((this_led & 0x01) == 0) {                                   \
+			pixel_word = led_scale_pixel_24bit(buffer, scale);          \
+		} else {                                                        \
+			buffer += 3;                                                \
+		}                                                               \
+		uint32_t this_mask = 0x800000UL;                                \
+		for (uint8_t this_bit = 0; this_bit < 24; this_bit++) {         \
+			if (pixel_word & this_mask) {                               \
+				(port_reg) |= (pin_mask);                               \
+				asm("nop");                                             \
+				asm("nop");                                             \
+				asm("nop");                                             \
+				asm("nop");                                             \
+				(port_reg) &= ~(pin_mask);                              \
+			} else {                                                    \
+				(port_reg) |= (pin_mask);                               \
+				(port_reg) &= ~(pin_mask);                              \
+			}                                                           \
+			this_mask >>= 1;                                            \
+		}                                                               \
+	}                                                                   \
+}
+
+DEFINE_SCALED_GROUP_FN(led_update_pixel_group0_scaled, PORTB, LED_ASYNC_GROUP0)
+DEFINE_SCALED_GROUP_FN(led_update_pixel_group1_scaled, PORTC, LED_ASYNC_GROUP1)
+DEFINE_SCALED_GROUP_FN(led_update_pixel_group2_scaled, PORTB, LED_ASYNC_GROUP2)
+DEFINE_SCALED_GROUP_FN(led_update_pixel_group3_scaled, PORTB, LED_ASYNC_GROUP3)
+
+// Matches 2026 unk_324e (0x324e..0x331e, 208 B):
+// Applies dynamic USB power limiting (budget 4608) in host mode and re-enables
+// interrupts briefly between strands so USB packets are not starved.
 void led_update_pixels(uint8_t *buffer)
 {
-	DDRC |= LED_ASYNC_GROUP1; // !review: we don't need to set this every time
-	DDRB |= LED_ASYNC_GROUP0 | LED_ASYNC_GROUP2 | LED_ASYNC_GROUP3; // !review: we don't need to set this every time
-	cli(); // disable interrupts
-	led_update_pixel_group0(buffer); // Test
-	led_update_pixel_group1(buffer+48);
-	led_update_pixel_group2(buffer+96);
-	led_update_pixel_group3(buffer+144);
-	sei(); // reenable interrupts
-	return;
+	uint16_t scale = 256;
+	if (host_mode_is_active()) {
+		uint16_t total = led_sum_brightness(buffer);
+		if (total > LED_MAX_TOTAL_BRIGHTNESS) {
+			scale = led_calc_power_scale(total);
+		}
+	}
+
+	DDRC |= LED_ASYNC_GROUP1;
+	DDRB |= LED_ASYNC_GROUP0 | LED_ASYNC_GROUP2 | LED_ASYNC_GROUP3;
+
+	if (scale >= 256) {
+		cli();
+		led_update_pixel_group0(buffer);
+		sei();
+		asm("nop");
+		cli();
+		led_update_pixel_group1(buffer + 48);
+		sei();
+		asm("nop");
+		cli();
+		led_update_pixel_group2(buffer + 96);
+		sei();
+		asm("nop");
+		cli();
+		led_update_pixel_group3(buffer + 144);
+		sei();
+	} else {
+		cli();
+		led_update_pixel_group0_scaled(buffer, scale);
+		sei();
+		asm("nop");
+		cli();
+		led_update_pixel_group1_scaled(buffer + 48, scale);
+		sei();
+		asm("nop");
+		cli();
+		led_update_pixel_group2_scaled(buffer + 96, scale);
+		sei();
+		asm("nop");
+		cli();
+		led_update_pixel_group3_scaled(buffer + 144, scale);
+		sei();
+	}
 }
 #endif // FOUR_STRANDS
 
